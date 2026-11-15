@@ -721,9 +721,29 @@ class SettleTest(unittest.TestCase):
         rec["pending"] = [x]
         self.assertEqual(ipobot.settle(rec, dt.date(2026, 11, 2), FakeDaum({}, {"A1": []})), [])
         self.assertEqual(rec["pending"], [x])
-        self.assertEqual(ipobot.settle(rec, dt.date(2026, 11, 8), FakeDaum({}, {"A1": []})), [])
+        self.assertEqual(ipobot.settle(rec, dt.date(2026, 11, 8), FakeDaum({}, {"A1": []})), ["가 크게 뺌(7일 넘게 결과를 못 읽음)"])
         self.assertEqual(rec["pending"], [])
         self.assertEqual(rec["big"]["n"], 0)
+
+    def test_long_pause_drops_old_signal_even_with_bars(self):
+        """오래 꺼져 있다 켜면(11/15 신규 추격 끔) 남은 5분봉의 첫날이 다음 거래일이 아닐 수 있어 결과를 매기지 않고 뺌."""
+        rec = ipobot.fresh()
+        rec["pending"] = [{"rule": "small", "code": "A1", "name": "가", "date": "2026-11-13", "entry": 100.0, "after": True}]
+        bars = [bar("2026-12-01", "09:00", 100, 111, 99, 110)]                   # 몇 주 뒤의 봉만 남음(전에는 이 날로 익절을 매겼음)
+        lines = ipobot.settle(rec, dt.date(2026, 12, 2), FakeDaum({}, {"A1": bars}))
+        self.assertEqual(lines, ["가 짧게 뺌(다음 거래일 5분봉이 남아 있지 않음)"])
+        self.assertEqual(rec["pending"], [])
+        self.assertEqual(rec["small"]["n"], 0)
+
+    def test_long_holiday_still_settles_on_next_trading_day(self):
+        """긴 연휴(추석 등)로 다음 거래일이 7일 넘게 뒤여도, 남은 5분봉이 신호 날까지 닿으면 그대로 매김."""
+        rec = ipobot.fresh()
+        rec["pending"] = [{"rule": "small", "code": "A1", "name": "가", "date": "2026-09-23", "entry": 100.0}]
+        bars = [bar("2026-09-23", "09:00", 100, 100, 100, 100), bar("2026-10-01", "09:00", 100, 105, 99, 104)]   # 9/24 ~ 9/30 쉼 → 8일 뒤
+        lines = ipobot.settle(rec, dt.date(2026, 10, 1), FakeDaum({}, {"A1": bars}))
+        self.assertEqual(lines, ["가 짧게 익절 +4.0%"])
+        self.assertEqual(rec["pending"], [])
+        self.assertEqual(rec["small"]["n"], 1)
 
     def test_cut_off_day_is_not_used(self):
         rec = ipobot.fresh()
@@ -908,11 +928,11 @@ class Q:
 
 
 class AppTest(unittest.TestCase):
-    def app(self, d=None, token="t"):
+    def app(self, d=None, token="t", ipo=True):
         app = App.__new__(App)
         app.d = d or Q()
         app.state = {}
-        app.cfg = {"bot_token": token}
+        app.cfg = {"bot_token": token, "ipo": ipo}
         self.dms = []
         self.lasts = []
         return app
@@ -1034,6 +1054,19 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.dms, [])
         self.assertNotIn("signal_ipo", app.state)
 
+    def test_ipo_off_sends_nothing_and_keeps_record(self):
+        """IPO 를 안 켜면(11/15부터 기본) 판정도 DM 도 #봇-시그널 사본도 없고 기록은 그대로."""
+        app = self.app(Q(["signal"]), ipo=False)
+        app.state["signal_ipo"] = {"pending": [1]}
+        with mock.patch.object(store, "save_state", side_effect=AssertionError("저장하면 안 됨")), mock.patch("candleman.bot.dm_owner", self.dm), \
+                mock.patch.object(ipobot, "build", side_effect=AssertionError("부르면 안 됨")):
+            asyncio.run(app._maybe_ipo(self.at(2, 15, 40)))
+        self.assertEqual(self.dms, [])
+        self.assertEqual(app.d.sent, [])
+        self.assertEqual(app.state, {"signal_ipo": {"pending": [1]}})
+        self.run_btc(app, self.at(2, 23, 1))                                     # BTC 신호는 그대로
+        self.assertEqual(len(self.dms), 1)
+
     def test_nothing_is_sent_without_bot_or_webhook(self):
         """봇 토큰도 웹후크도 없으면 #실시간-매매로 새면 안 됨 (_post 의 기본 채널이 trade)."""
         d = Discord({"trade": "https://discord.com/api/webhooks/1/t"})
@@ -1130,7 +1163,7 @@ class CommandTest(unittest.TestCase):
     """python -m candleman signal — 봇 토큰이 있으면 나에게만 DM · 없으면 웹후크 · 둘 다 없으면 안 보냄 · 기록은 안 건드림."""
     hook = "https://discord.com/api/webhooks/1/s"
 
-    def run_it(self, hooks, args, token=None):
+    def run_it(self, hooks, args, token=None, ipo=True):
         from candleman import __main__ as cli
         sent = []
         msg = {"content": "머리", "embeds": [{"title": "카드"}], "ring": True}
@@ -1138,8 +1171,13 @@ class CommandTest(unittest.TestCase):
                 mock.patch.object(store, "load_state", return_value={}), mock.patch.object(store, "save_state", side_effect=AssertionError("저장하면 안 됨")), \
                 mock.patch.object(Discord, "_post", lambda self, ch, text, embeds=None: sent.append((ch, text))), \
                 mock.patch("candleman.bot.dm_owner", lambda tok, m: sent.append(("dm", m["content"]))), mock.patch("builtins.print"):
-            code = cli._signal({"hooks": hooks, "bot_token": token}, args)
+            code = cli._signal({"hooks": hooks, "bot_token": token, "ipo": ipo}, args)
         return code, sent
+
+    def test_plain_signal_skips_ipo_while_it_is_off(self):
+        hooks = {"signal": self.hook}
+        self.assertEqual(self.run_it(hooks, [], ipo=False), (0, [("signal", "머리")]))                   # BTC 하나만
+        self.assertEqual(self.run_it(hooks, ["ipo", "2026-10-30"], ipo=False), (0, [("signal", "머리")]))   # 직접 부르면 봄
 
     def test_no_place_to_send(self):
         self.assertEqual(self.run_it({"trade": "https://discord.com/api/webhooks/1/t"}, []), (1, []))
@@ -1180,6 +1218,12 @@ class ConfigTest(unittest.TestCase):
         with mock.patch.object(config, "read_env", return_value=dict(base, DISCORD_WEBHOOK_SIGNAL="https://example.com/x")):
             with self.assertRaises(config.ConfigError):
                 config.load()
+
+    def test_ipo_is_off_unless_set_to_1(self):
+        base = {"BINANCE_API_KEY": "k", "BINANCE_API_SECRET": "s", "DISCORD_WEBHOOK_TRADE": CommandTest.hook}   # 가짜 값 (웹후크 모양 글자를 새로 안 씀)
+        for extra, on in (({}, False), ({"IPO": "0"}, False), ({"IPO": "1"}, True), ({"IPO": " 1 "}, True)):
+            with mock.patch.object(config, "read_env", return_value=dict(base, **extra)):
+                self.assertIs(config.load()["ipo"], on, extra)
 
 
 if __name__ == "__main__":

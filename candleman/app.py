@@ -617,8 +617,9 @@ class App:
         store.save_state(self.state)
 
     async def _maybe_ipo(self, n):
-        """평일 장 마감 뒤 신규 추격 판정을 한 번. 쉬는 날이면 글 없이 끝."""
-        if not self._signal_on():
+        """평일 장 마감 뒤 신규 추격 판정을 한 번. 쉬는 날이면 글 없이 끝.
+        IPO=1 일 때만 봄(11/15 댕이 "당분간 주식 알림은 안 오게" → 기본 끔). 꺼진 동안은 판정도 글도 없고 기록(state)은 그대로 둠."""
+        if not self.cfg.get("ipo") or not self._signal_on():
             return
         t = fmt.kst(n)
         if not ipobot.due(t, self.state.get("signal_ipo_day")) or n < getattr(self, "_ipo_next", 0):

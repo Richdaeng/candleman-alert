@@ -6,7 +6,7 @@
   python -m candleman summary  지난 요약 구간의 요약을 지금 #일일-요약에 보냄
   python -m candleman hook symbols   웹후크 주소 하나만 넣거나 바꿈 (symbols = #종목설명 · positions = #현재포지션 · briefing = #일일-경제-브리핑 · journal = #매매일지 · signal = #봇-시그널 · trade · summary · status)
   python -m candleman briefing  오늘 아침 경제 브리핑을 지금 #일일-경제-브리핑에 올려 봄 (클라우드 글이 없으면 숫자만)
-  python -m candleman signal   지금 판정을 나에게만(봇 DM) 보내 봄 (signal btc · signal ipo · signal ipo 2026-10-30, 기록은 안 건드림)
+  python -m candleman signal   지금 판정을 나에게만(봇 DM) 보내 봄 (signal btc · signal ipo · signal ipo 2026-10-30, 기록은 안 건드림 · 그냥 signal 은 IPO=1 일 때만 신규 추격도)
   python -m candleman bot      /포지션 명령 봇의 토큰을 넣거나 바꿈 (화면에 안 보이게)
   python -m candleman update   GitHub 의 stable 판을 받아 시험해 보고 바꿈 (다시 켜기는 termux/update.sh 가 함)
 """
@@ -209,7 +209,7 @@ def _signal(cfg, args):
     msgs = []
     if which != "ipo":
         msgs.append(signalbot.build(n, strict=False))      # 6분할 · 마감 봉이 아직이면 있는 데까지
-    if which != "btc":
+    if which == "ipo" or (which == "all" and cfg.get("ipo")):   # 신규 추격이 꺼져 있으면(IPO) 그냥 signal 은 BTC 만
         day = dt.date.fromisoformat(args[1]) if len(args) > 1 else fmt.kst(n).date()
         msg, _ = ipobot.build(day, store.load_state().get("signal_ipo"))
         if msg is None:

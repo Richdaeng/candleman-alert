@@ -32,7 +32,7 @@ LOOK_DAYS = 365                    # 상장 몇 일 안을 볼까
 PLAN_DAYS = 14                     # 앞으로 몇 일 안의 상장 일정을 적을까
 NEAR_DAYS = 3                      # 상장 예정일이 이만큼 안이면 목록에 없어도 찾아봄
 PLAN_BACK = 200                    # 공모기업현황의 날짜 칸은 신고서 제출일이라 넉넉히 거슬러 받음
-KEEP_DAYS = 7                      # 결과를 못 읽은 신호를 이만큼 지나면 버림
+KEEP_DAYS = 7                      # 결과를 못 읽은 신호를 이만큼 지나면 버림 · 이만큼 지났고 남은 5분봉이 신호 날까지 안 닿아도 뺌
 COST = 0.003                       # 왕복 비용
 BUY_TIME = "17시 ~ 19:55"           # 애프터마켓에서 살 때 (기록은 애프터 종가)
 AFTER_FROM, AFTER_UNTIL = "16:00", "20:00"    # 애프터마켓 (2026-09-14부터)
@@ -230,7 +230,7 @@ def settle(rec, today, get=_get, plans=()):
     seen = {}
     for x in rec["pending"]:
         ko, tp, sl = rule[x["rule"]]
-        busy = [] if x.get("after") else [n for n in next_listings(dt.date.fromisoformat(x["date"]), plans) if n != x["name"]]
+        busy =[] if x.get("after") else [n for n in next_listings(dt.date.fromisoformat(x["date"]), plans) if n != x["name"]]
         if busy:
             lines.append("%s %s 거름(%s 상장)" % (x["name"], ko, " · ".join(busy)))
             continue
@@ -239,12 +239,17 @@ def settle(rec, today, get=_get, plans=()):
         except Exception:
             bars = {}
         days = sorted(d for d in bars if x["date"] < d <= today.isoformat() and bars[d][0][0] <= "09:05")
+        old = (today - dt.date.fromisoformat(x["date"])).days > KEEP_DAYS
         if not days:
-            old = (today - dt.date.fromisoformat(x["date"])).days > KEEP_DAYS
-            if not old:
+            if old:
+                lines.append("%s %s 뺌(%d일 넘게 결과를 못 읽음)" % (x["name"], ko, KEEP_DAYS))
+            else:
                 keep.append(x)
             continue
-        after = after_close(bars.get(x["date"], [])) if x.get("after") else None
+        if old and min(bars) > x["date"]:   # 오래 꺼져 있던 뒤(11/15 신규 추격 끔 등) 남은 5분봉(약 6거래일)이 신호 날까지 안 닿으면 첫날이 다음 거래일인지 모름 · 긴 연휴는 봉이 닿아 그대로 매김
+            lines.append("%s %s 뺌(다음 거래일 5분봉이 남아 있지 않음)" % (x["name"], ko))
+            continue
+        after =after_close(bars.get(x["date"], [])) if x.get("after") else None
         kind, gross = judge(bars[days[0]], after or x["entry"], tp, sl)
         p = gross - COST
         add(rec[x["rule"]], p)

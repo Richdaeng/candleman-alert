@@ -64,6 +64,7 @@ def load(path=ENV_PATH):
             "ping": _ping(e),                                             # 글마다 @everyone 을 붙이는 채널들
             "auto_update": e.get("AUTO_UPDATE", "1").strip() != "0",      # 매일 stable 판 확인 (0 이면 끔)
             "spot": e.get("SPOT", "1").strip() != "0",                    # 현물 체결 알림 · 보유 (0 이면 끔)
+            "ipo": e.get("IPO", "0").strip() == "1",                      # 신규 추격(코스닥 신규주) 신호 (11/15부터 기본: 끔 · 1 이면 켬)
             "briefing_hour": _hour(e, "BRIEFING_HOUR", "8"),              # 아침 경제 브리핑 시각
             "briefing_url": e.get("BRIEFING_URL") or None,               # 브리핑 글을 받는 곳 (기본: GitHub candleman-briefing)
             "start_usd": _money(e, "START_USD", "7800"),                  # 수익률 기준 시작 금액 (10/21 댕이: $7,800 으로 시작 · 0 이면 끔)
