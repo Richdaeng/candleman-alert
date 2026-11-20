@@ -235,7 +235,7 @@ python -m candleman check
 | `bash termux/restart.sh` | 다시 켜기 (wake lock 은 그대로) |
 | `python -m candleman summary` | 지난 요약 구간을 지금 다시 올림 |
 | `python -m candleman demo` | 알림 글 모양 보기 (인터넷 안 씀) |
-| `python -m candleman bot` | 명령 봇(/포지션 · /주인장수익률 · /일지 · /환영정리 · /종목소개) 토큰 넣기 · 바꾸기 (안 보이게) |
+| `python -m candleman bot` | 명령 봇(/포지션 · /주인장수익률 · /일지 · /환영정리 · /종목소개 · /파일전달) 토큰 넣기 · 바꾸기 (안 보이게) |
 | `python -m candleman hook symbols` | 웹후크 주소 하나만 넣거나 바꾸기 (`symbols` · `positions` · `briefing` · `journal` · `signal` · `trade` · `summary` · `status`) — 바꾼 뒤 `bash termux/restart.sh` |
 | `python -m candleman signal` | 지금 판정을 나에게만(봇 DM) 보내 봄 (`signal btc` · `signal ipo` · `signal ipo 2026-10-30` · 태그 알림 시험 `signal test`) |
 
@@ -295,6 +295,15 @@ python -m candleman check
 - 서버 주인만 쓸 수 있고 다른 사람에게는 명령 목록에도 안 보입니다. 어느 채널에서 써도 답은 쓴 사람에게만 보입니다.
 - `DISCORD_WEBHOOK_SYMBOLS` 가 없으면 올리지 않고 넣는 법을 답합니다.
 - 소개한 종목 기록(`state.json` 의 `introduced`)은 돌고 있는 앱이 메모리에 들고 통째로 저장합니다. 따로 실행하는 폰 명령으로 고치면 덮어써져서, 앱 안에서 도는 봇 명령으로 만들었습니다.
+
+### /파일전달 — 고른 사람에게 파일을 DM으로 (운영자 전용 · 2026-11-20)
+
+봇 토큰이 폰에만 있어서 PC에서는 봇 이름으로 파일을 보낼 수 없어 만듦(11/20 댕이: "고친 파일 Livermore한테 매매일지봇이 보내주자").
+
+- `/파일전달 받는사람:@이름 파일:(첨부) 글:(골라서 · 1,500자까지)` — 붙인 파일 하나를 고른 사람에게 봇의 개인 메시지(DM)로 보냅니다.
+- 서버 주인만 쓸 수 있고 다른 사람에게는 명령 목록에도 안 보입니다. 어느 채널에서 써도 답은 쓴 사람에게만 보이고 `#봇-상태`에 한 줄 남깁니다.
+- 받은 파일은 열거나 실행하지 않고 그대로 전달만 합니다. 디스코드 첨부 주소(`cdn.discordapp.com` · `media.discordapp.net` · https)에서만 받고 10MB까지입니다. 봇 계정에게는 보내지 않습니다.
+- 받는 사람이 서버 멤버의 DM을 막아 뒀거나 봇과 같은 서버에 없으면 못 보내고, 그 내용을 답에 적습니다.
 
 ### 커뮤니티 — #규칙 입장 · 레벨 · 도배 처리 (2026-10-26)
 
@@ -390,7 +399,7 @@ rm -rf ~/candleman-alert ~/.termux/boot/boot-candleman.sh
 - `candleman/names.py` 종목 기호 → 읽기 쉬운 이름 (비트코인(BTC) · 한국 주식 ETF(EWY) …)
 - `candleman/summary.py` 하루 요약
 - `candleman/discord.py` 디스코드로 보내기
-- `candleman/bot.py` /포지션 · /주인장수익률 · /일지 · /환영정리 · /종목소개 명령 봇 (선택)
+- `candleman/bot.py` /포지션 · /주인장수익률 · /일지 · /환영정리 · /종목소개 · /파일전달 명령 봇 (선택)
 - `candleman/app.py` 본체 (끊기면 다시 붙기 · 요약 시각)
 - `tests/` 가짜 이벤트로 하는 시험 (`python -m unittest discover -s tests`)
 

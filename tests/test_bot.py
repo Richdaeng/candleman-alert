@@ -1,5 +1,6 @@
 """/포지션 봇 시험 — 디스코드에 붙지 않고, 가짜 명령을 넣어 답과 막는 규칙을 봅니다."""
 import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -8,7 +9,8 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from candleman import store  # noqa: E402
 from candleman.app import App  # noqa: E402
-from candleman.bot import BLOCK_S, COMMAND, INTRO_COMMAND, JOINS_COMMAND, NOTE_COMMAND, RETURN_COMMAND, Bot, RateGuard  # noqa: E402
+from candleman.bot import (BLOCK_S, COMMAND, FILE_BLOCKED, FILE_COMMAND, FILE_MAX, INTRO_COMMAND, JOINS_COMMAND, NOTE_COMMAND,  # noqa: E402
+                           RETURN_COMMAND, Bot, RateGuard, check_attachment, clean_filename, multipart_body)
 
 
 class RateGuardTest(unittest.TestCase):
@@ -145,7 +147,7 @@ class BotTest(BotCase):
         self.calls.clear()
         asyncio.run(self.bot._on_ready(ready))
         self.assertEqual([(m, p, a) for m, p, _, a in self.calls], [("GET", "/guilds/g1", True), ("PUT", "/applications/app2/guilds/g1/commands", True)])
-        self.assertEqual(self.calls[1][2], [COMMAND, NOTE_COMMAND, JOINS_COMMAND, INTRO_COMMAND])
+        self.assertEqual(self.calls[1][2], [COMMAND, NOTE_COMMAND, JOINS_COMMAND, INTRO_COMMAND, FILE_COMMAND])
         self.assertNotIn("contexts", COMMAND)                            # 서버 전용 명령에는 안 붙임
         self.assertEqual(self.bot.owners, {"g1": OWNER})
         self.calls.clear()
@@ -179,7 +181,7 @@ class ReturnCommandTest(BotCase):
         self.calls.clear()
         asyncio.run(self.bot._on_ready({"application": {"id": "app1"}, "guilds": [{"id": "g1"}]}))
         puts = [b for m, _, b, _ in self.calls if m == "PUT"]
-        self.assertEqual(puts, [[COMMAND, RETURN_COMMAND, NOTE_COMMAND, JOINS_COMMAND, INTRO_COMMAND]])    # 옛 등록(/포지션만)과 달라서 다시 등록
+        self.assertEqual(puts, [[COMMAND, RETURN_COMMAND, NOTE_COMMAND, JOINS_COMMAND, INTRO_COMMAND, FILE_COMMAND]])    # 옛 등록(/포지션만)과 달라서 다시 등록
         self.assertTrue(all(len(c["description"]) <= 100 for c in puts[0]))
 
     def test_answers_with_return_text(self):
@@ -445,6 +447,227 @@ class IntroCommandTest(BotCase):
             calls = self.run_one(intro(i, sym))
             self.assertIn("종목 기호", calls[0][2]["data"]["content"])
         self.assertEqual(self.app.d.sent, [])
+
+
+CDN = "https://cdn.discordapp.com/attachments/1/2/fix.zip?ex=aa&is=bb&hm=cc"
+
+
+def sendfile(i, uid=OWNER, to="77", name="고친 파일.zip", size=2048, url=CDN, text=None, bot=False, nick=None):
+    opts = [{"name": "받는사람", "type": 6, "value": to}, {"name": "파일", "type": 11, "value": "a1"}]
+    if text is not None:
+        opts.append({"name": "글", "type": 3, "value": text})
+    resolved = {"users": {to: {"id": to, "username": "livermore", "global_name": "Livermore", "bot": bot}},
+                "members": {to: {"nick": nick}},
+                "attachments": {"a1": {"id": "a1", "filename": name, "size": size, "url": url, "content_type": "application/zip"}}}
+    return {"type": 2, "id": "f%d" % i, "token": "ft%d" % i, "channel": {"name": "공지사항"}, "guild_id": "g1",
+            "data": {"name": "파일전달", "options": opts, "resolved": resolved},
+            "member": {"permissions": "0", "nick": "댕이", "user": {"id": uid, "username": "richdaeng"}}}
+
+
+class FileHelpersTest(unittest.TestCase):
+    """/파일전달의 순수 함수 — 첨부 확인 · 파일 이름 · multipart 본문."""
+
+    def test_only_discord_https_hosts(self):
+        ok = {"size": 10}
+        self.assertIsNone(check_attachment(dict(ok, url=CDN)))
+        self.assertIsNone(check_attachment(dict(ok, url="https://media.discordapp.net/attachments/1/2/a.png")))
+        for bad in ("http://cdn.discordapp.com/a", "https://example.com/a", "https://cdn.discordapp.com.evil.test/a",
+                    "https://evil.test/cdn.discordapp.com/a", "https://cdn.discordapp.com@evil.test/a", "https://cdn.discordapp.com:8443/a",
+                    "https://evil.test@cdn.discordapp.com/a", "file:///etc/passwd", "", None):
+            self.assertEqual(check_attachment(dict(ok, url=bad)), "디스코드 첨부 주소가 아님", bad)
+
+    def test_size_limit(self):
+        self.assertEqual(FILE_MAX, 10 * 1024 * 1024)
+        self.assertIsNone(check_attachment({"url": CDN, "size": FILE_MAX}))
+        self.assertEqual(check_attachment({"url": CDN, "size": FILE_MAX + 1}), "파일이 10MB를 넘음")
+        self.assertEqual(check_attachment({"url": CDN}), "파일 크기를 알 수 없음")
+
+    def test_filename_cleaned(self):
+        self.assertEqual(clean_filename("고친 파일.zip"), "고친 파일.zip")
+        self.assertEqual(clean_filename('..\\..//a"b\'c\r\nd\x00.txt'), "....abcd.txt")
+        for blank in ("", None, "  ", '/\\"\n'):
+            self.assertEqual(clean_filename(blank), "file")
+
+    def test_multipart_body(self):
+        payload = {"content": "받아 보기 바람", "attachments": [{"id": 0, "filename": "고친 파일.zip"}], "allowed_mentions": {"parse": []}}
+        ctype, body = multipart_body(payload, [("고친 파일.zip", b"PK\x03\x04\r\n--x\x00\xff", "application/zip")], boundary="BND")
+        self.assertEqual(ctype, "multipart/form-data; boundary=BND")
+        parts = body.split(b"--BND")
+        self.assertEqual((parts[0], parts[-1]), (b"", b"--\r\n"))          # 경계로 시작해서 닫는 경계로 끝남
+        self.assertEqual(len(parts), 4)
+        head, _, val = parts[1].partition(b"\r\n\r\n")
+        self.assertEqual(head, b'\r\nContent-Disposition: form-data; name="payload_json"\r\nContent-Type: application/json')
+        self.assertEqual(json.loads(val.decode("utf-8")), payload)
+        head, _, val = parts[2].partition(b"\r\n\r\n")
+        self.assertEqual(head.decode("utf-8"), '\r\nContent-Disposition: form-data; name="files[0]"; filename="고친 파일.zip"\r\n'
+                                               'Content-Type: application/zip')   # 한글 이름은 UTF-8 그대로
+        self.assertEqual(val, b"PK\x03\x04\r\n--x\x00\xff\r\n")              # 바이트는 그대로
+
+    def test_multipart_random_boundary_and_odd_content_type(self):
+        c1, b1 = multipart_body({}, [('a"\r\nX: y.bin', b"data", "text/plain\r\nX-Evil: 1")])
+        c2, _ = multipart_body({}, [("a.bin", b"data", None)])
+        self.assertNotEqual(c1, c2)                                          # 경계는 그때그때 무작위
+        bnd = c1.split("boundary=")[1]
+        self.assertGreaterEqual(len(bnd), 32)
+        self.assertEqual(b1.count(("--" + bnd).encode()), 3)
+        self.assertIn(b'filename="aX: y.bin"\r\nContent-Type: application/octet-stream\r\n\r\ndata', b1)   # 머리 줄을 끼워 넣지 못함
+        self.assertNotIn(b"X-Evil", b1)
+
+    def test_rest_sends_multipart_through_same_path(self):
+        from candleman import bot as botmod
+        seen = []
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b'{"id": "m1"}'
+
+        def fake_urlopen(req, timeout=None):
+            seen.append(req)
+            return Resp()
+        old = botmod.urllib.request.urlopen
+        botmod.urllib.request.urlopen = fake_urlopen                         # 네트워크를 쓰지 않음
+        try:
+            b = Bot.__new__(Bot)
+            b._token = "x.y.z"
+            self.assertEqual(b._rest("POST", "/channels/dm1/messages", {"content": "글"}, files=[("a.txt", b"hi", "text/plain")]), {"id": "m1"})
+            self.assertEqual(b._rest("POST", "/channels/dm1/messages", {"content": "글"}), {"id": "m1"})
+        finally:
+            botmod.urllib.request.urlopen = old
+        multi, plain = seen
+        self.assertTrue(multi.get_header("Content-type").startswith("multipart/form-data; boundary=candleman"))
+        self.assertIn(b'name="files[0]"; filename="a.txt"', multi.data)
+        self.assertEqual(multi.get_header("Authorization"), "Bot x.y.z")
+        self.assertEqual(plain.get_header("Content-type"), "application/json")   # 파일이 없으면 전과 같음
+        self.assertEqual(json.loads(plain.data.decode("utf-8")), {"content": "글"})
+
+
+class FileCommandTest(BotCase):
+    """/파일전달 — 서버 주인만, 붙인 파일을 고른 사람에게 DM으로 · 답은 쓴 사람에게만 · #봇-상태에 한 줄."""
+
+    def setUp(self):
+        super().setUp()
+        self.fail, self.fetched, self.blob = {}, [], b"x" * 2048              # 실패시킬 주소 끝 → HTTP 코드
+
+        async def fake_rest(method, path, body=None, auth=True, reason=None, files=None):
+            self.calls.append((method, path, body, auth, files))
+            await asyncio.sleep(0)
+            if (method, path) == ("GET", "/guilds/g1"):
+                return {"owner_id": OWNER}
+            for end, code in self.fail.items():
+                if path.endswith(end):
+                    raise RuntimeError("디스코드 %s %s 실패: HTTP %s" % (method, path.split("/")[1], code))
+            return {"id": "dm1"} if path == "/users/@me/channels" else {}
+        self.bot.rest = fake_rest
+
+        def fake_download(url):
+            self.fetched.append(url)
+            if isinstance(self.blob, Exception):
+                raise self.blob
+            return self.blob
+        self.bot._download = fake_download
+
+    def answer(self, calls):
+        return calls[-1][2].get("content") or calls[-1][2]["data"]["content"]
+
+    def test_hidden_owner_command_shape(self):
+        self.assertEqual((FILE_COMMAND["name"], FILE_COMMAND["type"], FILE_COMMAND["default_member_permissions"]), ("파일전달", 1, "0"))
+        self.assertLessEqual(len(FILE_COMMAND["description"]), 100)
+        opts = FILE_COMMAND["options"]
+        self.assertEqual([(o["name"], o["type"], bool(o.get("required"))) for o in opts],
+                         [("받는사람", 6, True), ("파일", 11, True), ("글", 3, False)])   # 꼭 넣을 것이 앞
+        self.assertEqual(opts[2]["max_length"], 1500)
+        self.assertTrue(all(1 <= len(o["description"]) <= 100 for o in opts))
+        self.assertIn(FILE_COMMAND, self.bot.commands)                       # 커뮤니티 기능과 상관없이 늘 등록
+        self.assertNotIn(FILE_COMMAND, self.bot.public)
+
+    def test_owner_sends_file_by_dm_in_order(self):
+        calls = self.run_one(sendfile(1, text="고친 것 보냄 @everyone", nick="리버모어"))
+        self.assertEqual([(m, p, a) for m, p, _, a, _ in calls], [
+            ("POST", "/interactions/f1/ft1/callback", False),               # 나만 보는 '생각 중…'
+            ("POST", "/users/@me/channels", True),                           # DM 채널
+            ("POST", "/channels/dm1/messages", True),                        # 파일 + 글
+            ("PATCH", "/webhooks/app1/ft1/messages/@original", False)])
+        self.assertEqual(calls[0][2], {"type": 5, "data": {"flags": 64}})
+        self.assertEqual(calls[1][2], {"recipient_id": "77"})
+        self.assertEqual(calls[2][2], {"content": "고친 것 보냄 @everyone", "attachments": [{"id": 0, "filename": "고친 파일.zip"}],
+                                       "allowed_mentions": {"parse": []}})   # 태그는 울리지 않음
+        self.assertEqual(calls[2][4], [("고친 파일.zip", self.blob, "application/zip")])
+        self.assertEqual([c[4] for c in calls[:2] + calls[3:]], [None] * 3)   # 파일은 그 한 번에만
+        self.assertEqual(self.fetched, [CDN])
+        self.assertEqual(self.answer(calls), "📎 고친 파일.zip(2KB)을 리버모어에게 DM으로 보냄\n(이 답은 나만 보임)")
+        self.assertEqual(self.app.d.sent, [("status", "📎 /파일전달: 고친 파일.zip → 리버모어")])
+
+    def test_no_text_and_unsafe_filename(self):
+        calls = self.run_one(sendfile(2, name='../a"b\n.py'))
+        self.assertEqual(calls[2][2]["content"], "")
+        self.assertEqual(calls[2][2]["attachments"], [{"id": 0, "filename": "..ab.py"}])
+        self.assertEqual(calls[2][4][0][0], "..ab.py")
+        self.assertEqual(self.answer(calls), "📎 ..ab.py(2KB)을 Livermore에게 DM으로 보냄\n(이 답은 나만 보임)")   # 별명이 없으면 표시 이름
+
+    def test_others_refused_and_nothing_fetched(self):
+        calls = self.run_one(sendfile(3, uid="42"))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][2]["data"], {"content": "🔒 /파일전달은 운영자만 쓸 수 있음.", "allowed_mentions": {"parse": []}, "flags": 64})
+        self.assertEqual((self.fetched, self.app.d.sent), ([], []))
+
+    def test_owner_looked_up_when_unknown(self):
+        self.bot.owners = {}
+        self.assertEqual(len(self.run_one(sendfile(4, uid="42"))), 2)         # 주인을 묻고 → 거절
+        self.assertEqual(self.fetched, [])
+        self.bot.owners = {}
+        self.assertEqual(self.run_one(sendfile(5))[0][:2], ("GET", "/guilds/g1"))
+        self.assertEqual(self.fetched, [CDN])
+
+    def test_bot_account_refused(self):
+        calls = self.run_one(sendfile(6, bot=True))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][2]["data"]["flags"], 64)
+        self.assertEqual(calls[0][2]["data"]["content"], "⚠️ 봇 계정에게는 보내지 않음")
+        self.assertEqual((self.fetched, self.app.d.sent), ([], []))
+
+    def test_bad_host_size_or_missing_attachment_refused_before_fetch(self):
+        for d, why in ((sendfile(10, url="https://evil.test/attachments/1/2/fix.zip?hm=cc"), "⚠️ 못 보냄 — 디스코드 첨부 주소가 아님"),
+                       (sendfile(11, url="http://cdn.discordapp.com/a"), "⚠️ 못 보냄 — 디스코드 첨부 주소가 아님"),
+                       (sendfile(12, size=FILE_MAX + 1), "⚠️ 못 보냄 — 파일이 10MB를 넘음")):
+            calls = self.run_one(d)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][2]["data"], {"content": why, "allowed_mentions": {"parse": []}, "flags": 64})
+        d = sendfile(13)
+        d["data"]["resolved"]["attachments"] = {}
+        self.assertEqual(self.run_one(d)[0][2]["data"]["content"], "⚠️ 받는 사람과 파일을 골라야 함")
+        self.assertEqual((self.fetched, self.app.d.sent), ([], []))
+
+    def test_dm_blocked_403(self):
+        self.fail = {"/channels/dm1/messages": 403}
+        calls = self.run_one(sendfile(20))
+        self.assertEqual(calls[-1][:2], ("PATCH", "/webhooks/app1/ft20/messages/@original"))
+        self.assertEqual(self.answer(calls), FILE_BLOCKED + "\n(이 답은 나만 보임)")
+        self.assertEqual(FILE_BLOCKED, "⚠️ 못 보냄 — 받는 사람이 서버 멤버의 DM을 막아 뒀거나 봇과 같은 서버에 없음")
+        self.assertEqual(self.app.d.sent, [])
+        self.fail = {"/users/@me/channels": 403}                             # DM 채널부터 막혀도 같은 답
+        self.assertEqual(self.answer(self.run_one(sendfile(21))), FILE_BLOCKED + "\n(이 답은 나만 보임)")
+
+    def test_other_failures_reported_without_url(self):
+        self.fail = {"/channels/dm1/messages": 500}
+        calls = self.run_one(sendfile(30))
+        self.assertEqual(self.answer(calls), "⚠️ 못 보냄 (디스코드 POST channels 실패: HTTP 500)\n(이 답은 나만 보임)")
+        self.fail = {}
+        self.blob = RuntimeError("첨부 받기 실패: HTTP 403")                 # 받기에서 난 403 은 'DM 막힘'이 아님
+        calls = self.run_one(sendfile(31))
+        self.assertEqual([p for _, p, *_ in calls], ["/interactions/f31/ft31/callback", "/webhooks/app1/ft31/messages/@original"])
+        self.assertEqual(self.answer(calls), "⚠️ 못 보냄 (첨부 받기 실패: HTTP 403)\n(이 답은 나만 보임)")
+        self.assertEqual(self.app.d.sent, [])
+        with open(store.LOG, encoding="utf-8") as f:
+            log = f.read()
+        self.assertEqual(log.count("/파일전달 실패"), 2)
+        self.assertNotIn("hm=cc", log)                                       # 서명 붙은 주소는 로그에 없음
+        self.assertNotIn("cdn.discordapp.com", log)
 
 
 EWY = {"symbol": "EWYUSDT", "positionAmt": "20", "entryPrice": "152.83045678", "markPrice": "155.00000000",
