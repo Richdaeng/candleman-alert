@@ -9,6 +9,7 @@ DATA_DIR = os.path.join(HERE, "data")
 WEBHOOK_PREFIXES = ("https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/")
 PING_DEFAULT = "trade,positions,summary,briefing"      # 글마다 @everyone 으로 울리는 채널 (10/26 댕이)
 PING_CHANNELS = ("trade", "positions", "summary", "briefing", "symbols", "journal")   # #봇-상태(status)는 넣을 수 없음
+SIGNAL_CHANNEL_DEFAULT = "1577588027520319488"          # 「캔들맨의 잡탕 서버」#매매-시그널 (12/2 댕이 "내 DM으로 오던 모든 알림은 서버로") · 채널 번호는 비밀이 아님
 
 
 class ConfigError(Exception):
@@ -62,6 +63,7 @@ def load(path=ENV_PATH):
             "command_channel": e.get("DISCORD_COMMAND_CHANNEL") or "잡담방",
             "community": e.get("COMMUNITY", "1").strip() != "0",         # 봇의 #규칙 입장 · 레벨 · 도배 처리 (0 이면 끔)
             "ping": _ping(e),                                             # 글마다 @everyone 을 붙이는 채널들
+            "signal_channel": _signal_channel(e),                         # 시그널(BTC · 신규 추격)을 보낼 서버 채널 번호 (None 이면 옛처럼 운영자 DM)
             "auto_update": e.get("AUTO_UPDATE", "1").strip() != "0",      # 매일 stable 판 확인 (0 이면 끔)
             "spot": e.get("SPOT", "1").strip() != "0",                    # 현물 체결 알림 · 보유 (0 이면 끔)
             "ipo": e.get("IPO", "0").strip() == "1",                      # 신규 추격(코스닥 신규주) 신호 (11/15부터 기본: 끔 · 1 이면 켬)
@@ -70,6 +72,18 @@ def load(path=ENV_PATH):
             "start_usd": _money(e, "START_USD", "7800"),                  # 수익률 기준 시작 금액 (10/21 댕이: $7,800 으로 시작 · 0 이면 끔)
             "start_year": _year(e, "START_YEAR", "2026"),                 # 그 금액이 기준인 해. 다음 해부터는 1월 1일 0시의 전체 자산
             "update_hour": _hour(e, "UPDATE_HOUR", "5")}
+
+
+def _signal_channel(e):
+    """SIGNAL_CHANNEL_ID → 시그널을 보낼 서버 채널 번호. 없으면 기본 채널 · 0 · off 면 끔(None → 운영자 DM · 되돌리기 스위치)."""
+    raw = (e.get("SIGNAL_CHANNEL_ID") or "").strip()
+    if not raw:
+        return SIGNAL_CHANNEL_DEFAULT
+    if raw.lower() in ("0", "off", "none"):
+        return None
+    if not (raw.isascii() and raw.isdigit() and 17 <= len(raw) <= 20):
+        raise ConfigError("SIGNAL_CHANNEL_ID 는 디스코드 채널 번호(숫자 17 ~ 20자리)여야 해요. 운영자 DM 으로 되돌리려면 0")
+    return raw
 
 
 def _ping(e):

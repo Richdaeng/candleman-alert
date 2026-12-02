@@ -6,7 +6,7 @@
   python -m candleman summary  지난 요약 구간의 요약을 지금 #일일-요약에 보냄
   python -m candleman hook symbols   웹후크 주소 하나만 넣거나 바꿈 (symbols = #종목설명 · positions = #현재포지션 · briefing = #일일-경제-브리핑 · journal = #매매일지 · signal = #봇-시그널 · trade · summary · status)
   python -m candleman briefing  오늘 아침 경제 브리핑을 지금 #일일-경제-브리핑에 올려 봄 (클라우드 글이 없으면 숫자만)
-  python -m candleman signal   지금 판정을 나에게만(봇 DM) 보내 봄 (signal btc · signal ipo · signal ipo 2026-10-30, 기록은 안 건드림 · 그냥 signal 은 IPO=1 일 때만 신규 추격도)
+  python -m candleman signal   지금 판정을 서버 #매매-시그널로(채널이 꺼져 있으면 나에게만 봇 DM) 보내 봄 (signal btc · signal ipo · signal ipo 2026-10-30, 기록은 안 건드림 · 그냥 signal 은 IPO=1 일 때만 신규 추격도)
   python -m candleman bot      /포지션 명령 봇의 토큰을 넣거나 바꿈 (화면에 안 보이게)
   python -m candleman update   GitHub 의 stable 판을 받아 시험해 보고 바꿈 (다시 켜기는 termux/update.sh 가 함)
 """
@@ -183,14 +183,15 @@ def _set_bot_token():
 
 
 def _signal(cfg, args):
-    """지금 판정을 나에게만(봇 DM) 보내 봄 · 봇 토큰이 없으면 #봇-시그널에. 돌고 있는 프로그램의 기록(state.json)은 읽기만 함."""
+    """지금 판정을 서버 #매매-시그널로(12/2 · .env SIGNAL_CHANNEL_ID=0 이면 나에게만 봇 DM) 보내 봄 · 봇 토큰이 없으면 #봇-시그널에. 돌고 있는 프로그램의 기록(state.json)은 읽기만 함."""
     import datetime as dt
     import time
     from . import fmt, ipobot, signalbot
-    from .bot import dm_owner
+    from .bot import signal_post
     from .discord import Discord
     d = Discord(cfg["hooks"], log=store.log)
     token = cfg.get("bot_token")
+    channel = cfg.get("signal_channel")
     if not token and not d.has("signal"):
         print("보낼 곳이 없어요. 먼저 봇 토큰을 넣어 주세요: python -m candleman bot")
         return 1
@@ -200,10 +201,10 @@ def _signal(cfg, args):
         return 1
     if which == "test":                  # 판정이 조용한 날에도 태그 · 폰 알림이 오는지 볼 수 있게
         if not token:
-            print("태그는 봇 DM으로만 보내요. 먼저 봇 토큰을 넣어 주세요: python -m candleman bot")
+            print("태그는 봇으로만 보내요. 먼저 봇 토큰을 넣어 주세요: python -m candleman bot")
             return 1
-        dm_owner(token, {"content": "🔔 시험 · 신호가 뜨면 이렇게 태그로 알림이 옴", "embeds": [], "ring": True})
-        print("✅ 나에게만 개인 메시지로 시험 글을 보냈어요. 폰에 태그 알림이 오는지 봐 주세요.")
+        where, why = signal_post(token, {"content": "🔔 시험 · 신호가 뜨면 이렇게 태그로 알림이 옴", "embeds": [], "ring": True}, channel)
+        print("✅ %s 시험 글을 보냈어요. 폰에 태그 알림이 오는지 봐 주세요." % _where(where, why))
         return 0
     n = int(time.time() * 1000)
     msgs = []
@@ -216,13 +217,21 @@ def _signal(cfg, args):
             print("%s 은 장이 열린 날의 시세가 없어요. 날짜를 붙여 주세요: python -m candleman signal ipo 2026-10-30" % day)
         else:
             msgs.append(msg)
+    where = None
     for m in msgs:
         if token:
-            dm_owner(token, m)
+            where = signal_post(token, m, channel)
         else:
             d._post("signal", m["content"], m["embeds"])
-    print("✅ %s %d개 보냈어요." % ("나에게만 개인 메시지로" if token else "#봇-시그널에", len(msgs)))
+    print("✅ %s %d개 보냈어요." % (_where(*where) if where else (_where("channel", None) if token else "#봇-시그널에"), len(msgs)))
     return 0
+
+
+def _where(where, why):
+    """signal_post 가 돌려준 곳 → 안내 글. 채널로 못 가 DM 으로 갔으면 까닭을 같이."""
+    if where == "channel":
+        return "서버 #매매-시그널로"
+    return "나에게만 개인 메시지로" + (" (#매매-시그널로는 못 보냄: %s — 매매일지봇의 채널 권한을 확인)" % why if why else "")
 
 
 def _update():

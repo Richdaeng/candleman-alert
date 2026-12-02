@@ -234,24 +234,56 @@ def with_tag(text, uid):
     return ("%s <@%s>" % (head, uid)).lstrip() + sep + rest
 
 
-def dm_owner(token, msg):
-    """글을 서버 주인 한 사람에게만 개인 메시지로 보냄(시그널 · 11/1 댕이 "나에게만"). 웹후크가 필요 없음.
-    ring 인 글(신호가 뜬 글)은 운영자를 태그해서 폰 알림이 가고(11/2 댕이 "나를 태그해서") 나머지는 조용히 쌓임.
-    공개 봇이 아니라서 봇이 든 서버의 주인이 곧 운영자 — 주인이 둘 이상이 되면 엉뚱한 사람에게 가지 않게 보내지 않음."""
-    b = Bot.__new__(Bot)
-    b._token = token
-    owners = {b._rest("GET", "/guilds/%s" % g["id"]).get("owner_id") for g in b._rest("GET", "/users/@me/guilds")}
-    if len(owners) != 1 or None in owners:
-        raise RuntimeError("시그널 받을 사람을 못 정함: 서버 주인 %d명" % len(owners))
-    owner = owners.pop()
-    room = b._rest("POST", "/users/@me/channels", {"recipient_id": owner})
+def _signal_body(msg, owner):
+    """시그널 글 본문: ring 이면 머리 줄 끝에 운영자 한 사람만 태그(울림), 아니면 폰 알림 없이(SILENT). 태그는 원래 글에 안 섞음."""
     body = {"content": msg["content"], "embeds": msg["embeds"], "allowed_mentions": {"parse": []}}
     if msg.get("ring"):
         body["content"] = with_tag(msg["content"], owner)
         body["allowed_mentions"]["users"] = [owner]
     else:
         body["flags"] = SILENT
-    return b._rest("POST", "/channels/%s/messages" % room["id"], body)
+    return body
+
+
+def dm_owner(token, msg, owner=None):
+    """글을 서버 주인 한 사람에게만 개인 메시지로 보냄(시그널 · 11/1 댕이 "나에게만"). 웹후크가 필요 없음.
+    ring 인 글(신호가 뜬 글)은 운영자를 태그해서 폰 알림이 가고(11/2 댕이 "나를 태그해서") 나머지는 조용히 쌓임.
+    공개 봇이 아니라서 봇이 든 서버의 주인이 곧 운영자 — 주인이 둘 이상이 되면 엉뚱한 사람에게 가지 않게 보내지 않음.
+    owner 를 주면(시그널 채널이 든 서버의 주인을 이미 안 때 · 12/2) 서버를 훑지 않고 그 사람에게 보냄."""
+    b = Bot.__new__(Bot)
+    b._token = token
+    if owner is None:
+        owners = {b._rest("GET", "/guilds/%s" % g["id"]).get("owner_id") for g in b._rest("GET", "/users/@me/guilds")}
+        if len(owners) != 1 or None in owners:
+            raise RuntimeError("시그널 받을 사람을 못 정함: 서버 주인 %d명" % len(owners))
+        owner = owners.pop()
+    room = b._rest("POST", "/users/@me/channels", {"recipient_id": owner})
+    return b._rest("POST", "/channels/%s/messages" % room["id"], _signal_body(msg, owner))
+
+
+def signal_post(token, msg, channel=None):
+    """시그널을 서버 #매매-시그널 채널로 보냄(12/2 댕이 "내 DM으로 오던 모든 알림은 서버로"). 돌려줌: ("channel", None) 또는 ("dm", 채널로 못 간 까닭 글 또는 None(채널을 안 씀)).
+    ring 인 글은 그 채널이 든 서버의 주인 한 사람만 태그(@everyone 없음) · 아니면 폰 알림 없이. 채널로 못 보내면(권한 · 채널 삭제 · 연결 · 5xx)
+    같은 글을 운영자 개인 메시지로 물러서서 보냄 — 신호를 놓치지 않게. 둘 다 안 되면 예외(부르는 쪽이 조금 뒤 다시).
+    channel 이 없으면(.env SIGNAL_CHANNEL_ID=0 · 끔) 옛 동작 그대로 개인 메시지만."""
+    if not channel:
+        dm_owner(token, msg)
+        return "dm", None
+    b = Bot.__new__(Bot)
+    b._token = token
+    owner = None
+    try:
+        gid = b._rest("GET", "/channels/%s" % channel).get("guild_id")
+        owner = (b._rest("GET", "/guilds/%s" % gid).get("owner_id")) if gid else None
+        if not owner:
+            raise RuntimeError("시그널 채널의 서버 주인을 못 찾음")
+        b._rest("POST", "/channels/%s/messages" % channel, _signal_body(msg, owner))
+        return "channel", None
+    except Exception as e:
+        why = str(e)[:160]                      # 디스코드 오류 글(HTTP 번호까지 · 토큰은 안 섞임)
+        store.log("시그널 채널로 못 보내 개인 메시지로 대신 보냄: %s" % why)
+        dm_owner(token, msg, owner=owner)       # owner 를 모르면(채널 · 서버를 못 읽음) 옛처럼 서버를 훑어서
+        return "dm", why
 
 
 class Bot:

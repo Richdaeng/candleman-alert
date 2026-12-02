@@ -155,7 +155,7 @@ $83,000.00에 0.04 BTC 정리 · 남은 0.06 BTC · 약 $3,320어치 · 바로 �
 - 예약 작업에 GitHub 쓰기 권한을 주는 곳은 그 브리핑 저장소뿐입니다. 이 저장소(폰이 매일 05시에 `stable`을 받아 실행하는 코드)에는 쓰지 못하게 따로 뒀습니다.
 - `DISCORD_WEBHOOK_BRIEFING` 를 넣었을 때만 켜집니다(`python -m candleman hook briefing`). 시각은 `BRIEFING_HOUR`, 바로 시험은 `python -m candleman briefing`.
 
-시그널 (운영자 한 사람에게만 봇 DM): BTC 매수 · 매도 신호와 신규 추격 신호를 카드로 보냅니다. 서버의 다른 사람에게는 가지 않습니다. **주문은 내지 않습니다.** 바이낸스 키도 쓰지 않습니다(공개 시세).
+시그널 (서버 `#매매-시그널` 채널 · 12/2부터 · 그전에는 운영자 한 사람에게만 봇 DM): BTC 매수 · 매도 신호와 신규 추격 신호를 카드로 보냅니다. 채널이 어디까지 보이는지는 서버 설정(채널 권한)을 따릅니다. **주문은 내지 않습니다.** 바이낸스 키도 쓰지 않습니다(공개 시세).
 
 - BTC(`candleman/signalbot.py`): 6분할 — 자금을 6으로 나눠 4시간마다(한국 3 · 7 · 11 · 15 · 19 · 23시) 한 분할씩, 그 시각에 닫히는 일봉(바이낸스 `timeZone` 매개변수)으로 판정합니다.
   6분할 주문 봇(split-bot)과 같은 시각 · 같은 식입니다. 규칙 = 종가가 50일선 위이거나 RSI(5)가 10 아래로 내려간 뒤 70을 넘기 전.
@@ -185,8 +185,9 @@ $83,000.00에 0.04 BTC 정리 · 남은 0.06 BTC · 약 $3,320어치 · 바로 �
   (숫자는 예시 · ┃ = 카드 안)
 - 신호가 난 날은 적중 확률을 같이 적습니다: BTC는 왜 났는가(50일선 돌파 · RSI 되돌림 등 8가지)별 고정 표, 신규 추격은 규칙별 고정 값입니다. 적중 = 다음 신호에서 비용 뒤 플러스로 닫힘. 다음 판정 가격 옆의 괄호도 같은 표입니다. `#봇-시그널` 글에는 사진 `assets/signalbot_btc.png` 를 글마다 함께 보냅니다(11/10부터).
 - 카드의 시험 값은 고정된 **사후 값**입니다(규칙을 고른 구간 · 신규 추격은 표본이 작고 같은 자료로 추론). 시작 뒤 기록만 앞으로 쌓입니다: BTC는 시세로 그때그때 다시 계산하고, 신규 추격은 `data/state.json` 에 남깁니다.
-- 받는 사람은 봇이 든 서버의 주인(`GET /guilds` 의 `owner_id`)뿐입니다. 자리가 바뀐 판정 · 진입 신호가 있는 날만 글 첫 줄 끝에 주인을 태그해서 폰 알림이 가고 나머지 글은 태그도 알림도 없이 보냅니다(`@everyone` 은 쓰지 않음).
-- `DISCORD_BOT_TOKEN` 이 있으면 켜집니다. 서버 개인정보 설정에서 서버 멤버의 다이렉트 메시지를 막으면 못 받고, 연달아 실패하면 `#봇-상태`에 한 번 알린 뒤 될 때까지 다시 시도합니다.
+- 보내는 곳은 `#매매-시그널`(코드 기본 채널 번호 · `.env` 의 `SIGNAL_CHANNEL_ID` 로 바꿈 · `0` 이면 채널을 끄고 예전처럼 운영자 DM). 태그받는 사람은 그 채널이 든 서버의 주인(`GET /channels` → `GET /guilds` 의 `owner_id`) 한 사람뿐입니다. 자리가 바뀐 판정 · 진입 신호가 있는 날만 글 첫 줄 끝에 주인을 태그해서 폰 알림이 가고 나머지 글은 태그도 알림도 없이 보냅니다(`@everyone` 은 쓰지 않음).
+- 봇에게 그 채널의 **채널 보기 · 메시지 보내기 · 링크 첨부(카드)** 권한이 있어야 합니다. 채널로 못 보내면 같은 글을 운영자 DM 으로 대신 보내고, 연달아 3번이면 `#봇-상태`에 한 번 알립니다.
+- `DISCORD_BOT_TOKEN` 이 있으면 켜집니다. (DM 으로 물러설 때) 서버 개인정보 설정에서 서버 멤버의 다이렉트 메시지를 막으면 못 받고, 연달아 실패하면 `#봇-상태`에 한 번 알린 뒤 될 때까지 다시 시도합니다.
 - `DISCORD_WEBHOOK_SIGNAL` 은 선택입니다. 넣으면 비공개 `#봇-시그널`에 같은 글을 알림 없이 남깁니다(`python -m candleman hook signal`). 바로 시험은 `python -m candleman signal` (`signal btc` · `signal ipo` · `signal ipo 2026-10-30`, 기록은 안 건드림 · 그냥 `signal` 은 `IPO=1` 일 때만 신규 추격도). 조용한 날에 태그 알림만 보려면 `signal test`.
 
 글쓴이 이름 · 사진은 프로그램이 정하지 않고 디스코드의 웹후크 설정을 따릅니다(채널 설정 → 연동 → 웹후크에서 바꾸면 바로 반영). `#봇-시그널` 사진만 프로그램이 정합니다(위).
@@ -237,7 +238,7 @@ python -m candleman check
 | `python -m candleman demo` | 알림 글 모양 보기 (인터넷 안 씀) |
 | `python -m candleman bot` | 명령 봇(/포지션 · /주인장수익률 · /일지 · /환영정리 · /종목소개 · /파일전달) 토큰 넣기 · 바꾸기 (안 보이게) |
 | `python -m candleman hook symbols` | 웹후크 주소 하나만 넣거나 바꾸기 (`symbols` · `positions` · `briefing` · `journal` · `signal` · `trade` · `summary` · `status`) — 바꾼 뒤 `bash termux/restart.sh` |
-| `python -m candleman signal` | 지금 판정을 나에게만(봇 DM) 보내 봄 (`signal btc` · `signal ipo` · `signal ipo 2026-10-30` · 태그 알림 시험 `signal test`) |
+| `python -m candleman signal` | 지금 판정을 서버 `#매매-시그널`로(채널이 꺼져 있으면 나에게만 봇 DM) 보내 봄 (`signal btc` · `signal ipo` · `signal ipo 2026-10-30` · 태그 알림 시험 `signal test`) |
 
 ## /포지션 · /주인장수익률 명령 봇 (선택)
 
@@ -395,7 +396,7 @@ rm -rf ~/candleman-alert ~/.termux/boot/boot-candleman.sh
 - `candleman/tracker.py` 주문 · 체결 · 포지션 장부와 알림 글
 - `candleman/spot.py` 현물 주문 · 체결 장부 · 평균 매수가 · 알림 글 / `candleman/spotfeed.py` 현물 실시간 연결 · 보유
 - `candleman/briefing.py` 아침 경제 브리핑 (협회 숫자 + 클라우드 작업이 쓴 소식 · 일정)
-- `candleman/signalbot.py` BTC 진입 · 청산 신호 / `candleman/ipobot.py` 신규 추격 신호 (운영자 DM)
+- `candleman/signalbot.py` BTC 진입 · 청산 신호 / `candleman/ipobot.py` 신규 추격 신호 (`#매매-시그널` · 못 가면 운영자 DM)
 - `candleman/names.py` 종목 기호 → 읽기 쉬운 이름 (비트코인(BTC) · 한국 주식 ETF(EWY) …)
 - `candleman/summary.py` 하루 요약
 - `candleman/discord.py` 디스코드로 보내기

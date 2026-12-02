@@ -583,14 +583,21 @@ class App:
         return bool(self.cfg.get("bot_token")) or self.d.has("signal")
 
     async def _signal_send(self, msg):
-        """운영자 한 사람에게만 봇 DM으로 보냄(11/1 댕이). 웹후크를 넣어 뒀으면 비공개 #봇-시그널에 조용히 남김(@everyone 없음).
-        DM이 안 되고 웹후크도 없으면 예외 → 조금 뒤 다시. 연달아 실패하면 #봇-상태에 한 번 알림."""
+        """서버 #매매-시그널 채널로 보냄(12/2 댕이 "DM으로 오던 모든 알림은 서버로" · 운영자만 태그 · .env SIGNAL_CHANNEL_ID=0 이면 옛 DM).
+        채널로 못 가면 운영자 DM으로 물러서고, 연달아 DM_TELL 번이면 #봇-상태에 한 번 알림. 웹후크를 넣어 뒀으면 비공개 #봇-시그널에도 조용히 남김(@everyone 없음).
+        어디로도 안 되고 웹후크도 없으면 예외 → 조금 뒤 다시. DM 이 연달아 실패해도 #봇-상태에 한 번 알림."""
         token = self.cfg.get("bot_token")
         if token:
-            from .bot import dm_owner
+            from .bot import signal_post
             try:
-                await asyncio.to_thread(dm_owner, token, msg)
+                where, why = await asyncio.to_thread(signal_post, token, msg, self.cfg.get("signal_channel"))
                 self._dm_fails = 0
+                if where == "channel" or why is None:
+                    self._chan_fails = 0
+                else:                                             # 채널은 안 되고 DM 으로 감 → 연달아 DM_TELL 번이면 한 번 알림
+                    self._chan_fails = getattr(self, "_chan_fails", 0) + 1
+                    if self._chan_fails == DM_TELL:
+                        await self.d.put("status", "⚠️ #매매-시그널 채널로 못 보내 개인 메시지로 대신 보내는 중\n%s\n매매일지봇에게 그 채널의 채널 보기 · 메시지 보내기 · 링크 첨부 권한이 있는지 확인. 될 때까지 개인 메시지로 계속 보냄" % why[:160])
             except Exception as e:
                 self._dm_fails = getattr(self, "_dm_fails", 0) + 1
                 store.log("시그널 DM 실패: %s" % e)
